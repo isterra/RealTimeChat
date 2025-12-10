@@ -1,14 +1,21 @@
-﻿using System.Security.Claims;
+﻿using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using ChatApi.Data;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
-using System.IdentityModel.Tokens.Jwt;
 
 namespace ChatApi.Hubs;
 
 [Authorize] 
 public class ChatHub : Hub
 {
-    // Quando conecta, adiciona a conexão ao grupo do próprio userId
+    private readonly ChatDbContext _dbContext;
+
+    public ChatHub(ChatDbContext dbContext)
+    {
+        _dbContext = dbContext;
+    }
+
     public override async Task OnConnectedAsync()
     {
         var userId = GetUserId();
@@ -33,46 +40,66 @@ public class ChatHub : Hub
         await base.OnDisconnectedAsync(exception);
     }
 
-    // Chamado pelo cliente para enviar mensagem
     public async Task SendMessage(string targetUserId, string text)
     {
-        var senderId = GetUserId();
+        var senderIdStr = GetUserId();
 
-        if (string.IsNullOrWhiteSpace(senderId) || string.IsNullOrWhiteSpace(text))
+        if (string.IsNullOrWhiteSpace(senderIdStr) ||
+            string.IsNullOrWhiteSpace(targetUserId) ||
+            string.IsNullOrWhiteSpace(text))
         {
-            return; // nada pra fazer
+            return; 
         }
 
-        var message = new
+ 
+        if (!int.TryParse(senderIdStr, out var senderId))
         {
-            senderId,
-            targetUserId,
-            text,
-            sentAt = DateTime.UtcNow
+            return;
+        }
+
+        if (!int.TryParse(targetUserId, out var receiverId))
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+
+        var entity = new Message
+        {
+            SenderId = senderId,
+            ReceiverId = receiverId,
+            Text = text,
+            CreatedAt = now
         };
 
-        // Envia para o remetente
-        await Clients.Group(senderId).SendAsync("ReceiveMessage", message);
+        await _dbContext.Messages.AddAsync(entity);
+        await _dbContext.SaveChangesAsync();
 
-        // Se o destinatário for outro usuário, envia pra ele também
-        if (targetUserId != senderId)
+        var messageDto = new
         {
-            await Clients.Group(targetUserId).SendAsync("ReceiveMessage", message);
-        }
+            id = entity.Id,
+            senderId = entity.SenderId,
+            targetUserId = entity.ReceiverId,
+            text = entity.Text,
+            sentAt = entity.CreatedAt
+        };
 
-        // Na próxima etapa vamos salvar isso no banco (SQL Server)
+
+        await Clients.Group(senderIdStr).SendAsync("ReceiveMessage", messageDto);
+
+        if (targetUserId != senderIdStr)
+        {
+            await Clients.Group(targetUserId).SendAsync("ReceiveMessage", messageDto);
+        }
     }
 
     private string? GetUserId()
     {
-        // No AuthApi, usamos o sub como userId
         var sub = Context.User?.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
         if (!string.IsNullOrEmpty(sub))
         {
             return sub;
         }
-
-        // Fallback
         return Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
     }
 }
