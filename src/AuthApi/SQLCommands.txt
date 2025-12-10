@@ -1,0 +1,2 @@
+CREATE DATABASE RealTimeChatAuth;
+CREATE DATABASE RealTimeChatChat;
