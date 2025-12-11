@@ -44,7 +44,7 @@ public class AuthController : ControllerBase
         var user = new User
         {
             Username = request.Username.Trim(),
-            Password = request.Password, 
+            Password = request.Password,
             CreatedAt = DateTime.UtcNow
         };
 
@@ -81,6 +81,25 @@ public class AuthController : ControllerBase
             Token = token,
             Username = user.Username,
             UserId = user.Id.ToString()
+        });
+    }
+
+    [HttpGet("users/{username}")]
+    public async Task<IActionResult> GetUserIdByUsername(string username)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+            return BadRequest("Username is required.");
+
+        var user = await _dbContext.Users
+            .SingleOrDefaultAsync(u => u.Username == username);
+
+        if (user == null)
+            return NotFound();
+
+        return Ok(new
+        {
+            userId = user.Id,
+            username = user.Username
         });
     }
 
